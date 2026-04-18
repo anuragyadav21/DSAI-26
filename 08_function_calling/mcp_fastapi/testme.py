@@ -47,7 +47,7 @@ load_dotenv()
 # You can use your local API (if you execut runme.py)
 # SERVER = "http://127.0.0.1:8000/mcp"
 # Or you can use my deployed API (or update to yours), assuming you provide a Posit Connect viewer API key.
-SERVER = "https://connect.systems-apps.com/fastapimcp/mcp"
+SERVER = "http://127.0.0.1:8000/mcp"
 
 # ── Helper: send one JSON-RPC request ───────────────────────
 
@@ -106,9 +106,13 @@ print("# 4. CONNECT AN LLM TO THE MCP SERVER ####################")
 # Step 4 needs Ollama listening (default http://127.0.0.1:11434). If it is not
 # running, we skip 4c–4d instead of crashing with "connection refused".
 
-OLLAMA_BASE = os.environ.get("OLLAMA_HOST", "http://127.0.0.1:11434").rstrip("/")
+# OLLAMA_HOST may be set to bind address (e.g. 0.0.0.0:11434); use a client-safe URL for requests.
+_ollama_env = os.environ.get("OLLAMA_HOST", "").strip()
+if _ollama_env and not _ollama_env.startswith("http"):
+    _ollama_env = f"http://{_ollama_env}"
+OLLAMA_BASE = (_ollama_env or "http://127.0.0.1:11434").rstrip("/")
 CHAT_URL = f"{OLLAMA_BASE}/api/chat"
-MODEL = "smollm2:1.7b"
+MODEL = "gemma3:4b"
 
 
 def ollama_is_running():
@@ -140,6 +144,66 @@ def mcp_to_ollama(tool):
 
 ollama_tools = [mcp_to_ollama(t) for t in tools_raw]
 
+
+def _ollama_error_message(resp):
+    try:
+        return resp.json().get("error", "") or resp.text
+    except (ValueError, json.JSONDecodeError):
+        return resp.text
+
+
+def _parse_tool_call_json(content):
+    """Extract {\"name\": ..., \"arguments\": ...} from model text (handles optional ``` fences)."""
+    text = content.strip()
+    if text.startswith("```"):
+        lines = text.split("\n")
+        if len(lines) >= 2 and lines[0].startswith("```"):
+            lines = lines[1:]
+        if lines and lines[-1].strip() == "```":
+            lines = lines[:-1]
+        text = "\n".join(lines).strip()
+    data = json.loads(text)
+    return data["name"], data["arguments"]
+
+
+def _chat_with_tools_or_fallback(messages):
+    """
+    Try native Ollama tool calling. Many models (e.g. gemma3:4b) return 400 with
+    \"does not support tools\" — then use a JSON-only prompt and parse the reply.
+    """
+    body = {"model": MODEL, "messages": messages, "tools": ollama_tools, "stream": False}
+    resp = requests.post(CHAT_URL, json=body)
+    if resp.ok:
+        return resp.json(), "native"
+
+    err = _ollama_error_message(resp)
+    unsupported = resp.status_code == 400 and (
+        "does not support tools" in err.lower()
+        or ("tool" in err.lower() and "not support" in err.lower())
+    )
+    if not unsupported:
+        print(f"Ollama error ({resp.status_code}): {err}")
+        resp.raise_for_status()
+
+    # Fallback: no tools in API — ask for a single JSON object the client can execute
+    fb_system = (
+        "You can call one tool: summarize_dataset with argument dataset_name equal to "
+        '"mtcars" or "iris". '
+        "Reply with ONLY one JSON object, no markdown code fences, no other text. "
+        'Format: {"name":"summarize_dataset","arguments":{"dataset_name":"mtcars"}}'
+    )
+    fb_messages = [
+        {"role": "system", "content": fb_system},
+        messages[0],
+    ]
+    body_fb = {"model": MODEL, "messages": fb_messages, "stream": False}
+    resp2 = requests.post(CHAT_URL, json=body_fb)
+    if not resp2.ok:
+        print(f"Ollama error (fallback, {resp2.status_code}): {_ollama_error_message(resp2)}")
+    resp2.raise_for_status()
+    return resp2.json(), "fallback-json"
+
+
 if not ollama_is_running():
     print(
         f"Skipping steps 4c–4d: no Ollama API at {OLLAMA_BASE} (connection refused or timeout).\n"
@@ -150,25 +214,37 @@ else:
     print("# 4c. ASK THE LLM A QUESTION THAT REQUIRES THE TOOL ####################")
     messages = [{"role": "user", "content": "Give me a summary of the mtcars dataset."}]
 
-    body = {"model": MODEL, "messages": messages, "tools": ollama_tools, "stream": False}
-    resp = requests.post(CHAT_URL, json=body)
-    resp.raise_for_status()
-    result_llm = resp.json()
+    result_llm, tool_mode = _chat_with_tools_or_fallback(messages)
+    if tool_mode == "native":
+        print("(Used native Ollama tool_calls.)")
+    else:
+        print(
+            "(Model does not support native tools in Ollama — used JSON tool-call fallback.)"
+        )
 
     ## 4d. Execute the tool call against the MCP server ------
     print("# 4d. EXECUTE THE TOOL CALL AGAINST THE MCP SERVER ####################")
 
     tool_calls = result_llm.get("message", {}).get("tool_calls", [])
+    func_name = None
+    func_args = None
+
     if tool_calls:
         tc = tool_calls[0]
         func_name = tc["function"]["name"]
         raw_args = tc["function"]["arguments"]
-        # Ollama versions differ: arguments may be a JSON string or already a dict.
         func_args = json.loads(raw_args) if isinstance(raw_args, str) else raw_args
+    elif tool_mode == "fallback-json":
+        content = result_llm.get("message", {}).get("content", "")
+        try:
+            func_name, func_args = _parse_tool_call_json(content)
+        except (json.JSONDecodeError, KeyError, TypeError) as e:
+            print(f"Could not parse tool JSON from model: {e}\nRaw:\n{content}")
+            func_name = None
 
+    if func_name and func_args is not None:
         mcp_result = mcp_request("tools/call", {"name": func_name, "arguments": func_args})
-
         print(f"LLM chose tool: {func_name}")
         print(mcp_result["content"][0]["text"])
     else:
-        print("No tool_calls in the model response — try another model or prompt.")
+        print("No tool call to execute — try another model or prompt.")

@@ -44,18 +44,28 @@ print(f"   💾 Working copy: {WORK_PATH}")
 print(f"   📝 Audit log:    {LOG_PATH}\n")
 
 env_path = FIXER_ROOT / ".env"
+example_env_path = FIXER_ROOT / ".env.example"
 print("🔐 Loading .env ...")
 if env_path.is_file():
-    load_dotenv(env_path)
+    load_dotenv(env_path, override=True)
+    print("   ✅ .env read from fixer folder.\n")
+elif example_env_path.is_file():
+    load_dotenv(example_env_path, override=True)
+    print("   ⚠️  No .env found; loaded .env.example as fallback.\n")
 else:
-    raise SystemExit(
-        "No .env in fixer folder; create one with OLLAMA_API_KEY, OLLAMA_HOST, OLLAMA_MODEL."
-    )
-print("   ✅ .env read from fixer folder.\n")
+    # Allow running in environments where variables are injected outside a local .env.
+    print("   ⚠️  No .env found in fixer folder; falling back to process environment.\n")
 
 OLLAMA_HOST = os.environ.get("OLLAMA_HOST", "https://ollama.com").strip()
 OLLAMA_API_KEY = os.environ.get("OLLAMA_API_KEY", "").strip()
 OLLAMA_MODEL = os.environ.get("OLLAMA_MODEL", "nemotron-3-nano:30b-cloud").strip()
+
+if not OLLAMA_API_KEY:
+    raise SystemExit(
+        "Missing OLLAMA_API_KEY. Create fixer/.env from fixer/.env.example (or export env vars) "
+        "and set OLLAMA_API_KEY, OLLAMA_HOST, OLLAMA_MODEL."
+    )
+
 print(f"☁️  Ollama: host = {OLLAMA_HOST}")
 print(f"   model  = {OLLAMA_MODEL}")
 if OLLAMA_API_KEY:

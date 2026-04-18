@@ -29,7 +29,7 @@ AI_PROVIDER = "ollama"  # Change to "openai" if using OpenAI
 # Ollama configuration
 PORT = 11434
 OLLAMA_HOST = f"http://localhost:{PORT}"
-OLLAMA_MODEL = "llama3.2:latest"  # Use a model that supports JSON output
+OLLAMA_MODEL = "smollm2:1.7b"  # Local model on this machine
 
 # OpenAI configuration
 load_dotenv()
@@ -94,8 +94,12 @@ Quality Control Criteria:
 
 6. **succinctness** (1-5 Likert scale): Rank the paragraph on a 5-point Likert scale, where 1 = unnecessarily wordy vs. 5 = succinct.
 
-7. **relevance** (1-5 Likert scale): Rank the paragraph on a 5-point Likert scale, where 1 = irrelevant commentary vs. 5 = relevant commentary about the data.
+7. **relevance** (1-5 Likert scale): - 5 = directly tied to the data
+- 1 = generic or loosely related commentary
 
+8. **hallucination_risk** (1-5 Likert scale):  ← (NEW)
+- 5 = no hallucination risk
+- 1 = high risk (unsupported reasoning or invented claims)
 Return your response as valid JSON in this exact format:
 {
   "accurate": true/false,
@@ -105,6 +109,7 @@ Return your response as valid JSON in this exact format:
   "clarity": 1-5,
   "succinctness": 1-5,
   "relevance": 1-5,
+  "hallucination_risk": 1-5,
   "details": "0-50 word explanation of your assessment"
 }
 """
@@ -119,10 +124,10 @@ Return your response as valid JSON in this exact format:
 # Function to query AI and get quality control results
 def query_ai_quality_control(prompt, provider=AI_PROVIDER):
     if provider == "ollama":
-        # Query Ollama
-        url = f"{OLLAMA_HOST}/api/chat"
-        
-        body = {
+        # Query Ollama (primary endpoint: /api/chat)
+        chat_url = f"{OLLAMA_HOST}/api/chat"
+
+        chat_body = {
             "model": OLLAMA_MODEL,
             "messages": [
                 {
@@ -133,11 +138,33 @@ def query_ai_quality_control(prompt, provider=AI_PROVIDER):
             "format": "json",  # Request JSON output
             "stream": False
         }
-        
-        response = requests.post(url, json=body)
-        response.raise_for_status()
-        response_data = response.json()
-        output = response_data["message"]["content"]
+
+        response = requests.post(chat_url, json=chat_body)
+
+        # Some local setups return 404 for /api/chat.
+        # In that case, fall back to /api/generate and keep JSON output.
+        if response.status_code == 404:
+            generate_url = f"{OLLAMA_HOST}/api/generate"
+            generate_body = {
+                "model": OLLAMA_MODEL,
+                "prompt": prompt,
+                "format": "json",
+                "stream": False
+            }
+            response = requests.post(generate_url, json=generate_body)
+            if not response.ok:
+                raise RuntimeError(
+                    f"Ollama /api/generate failed ({response.status_code}): {response.text}"
+                )
+            response_data = response.json()
+            output = response_data.get("response", "")
+        else:
+            if not response.ok:
+                raise RuntimeError(
+                    f"Ollama /api/chat failed ({response.status_code}): {response.text}"
+                )
+            response_data = response.json()
+            output = response_data["message"]["content"]
         
     elif provider == "openai":
         # Query OpenAI

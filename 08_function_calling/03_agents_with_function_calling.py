@@ -25,7 +25,7 @@ from functions import agent
 ## 0.3 Configuration #################################
 
 # Select model of interest
-MODEL = "smollm2:1.7b"
+MODEL = "gemma3:4b"
 
 # 1. DEFINE FUNCTIONS TO BE USED AS TOOLS ###################################
 
@@ -33,6 +33,11 @@ MODEL = "smollm2:1.7b"
 def add_two_numbers(x, y):
     """Add two numbers together."""
     return x + y
+
+
+def calculate_average(numbers):
+    return sum(numbers) / len(numbers)
+
 
 # Define another function to be used as a tool
 def get_table(df=None):
@@ -94,6 +99,26 @@ tool_add_two_numbers = {
     }
 }
 
+# Define the tool metadata for calculate_average
+tool_calculate_average = {
+    "type": "function",
+    "function": {
+        "name": "calculate_average",
+        "description": "Calculate the average of a list of numbers",
+        "parameters": {
+            "type": "object",
+            "required": ["numbers"],
+            "properties": {
+                "numbers": {
+                    "type": "array",
+                    "items": {"type": "number"},
+                    "description": "list of numbers to average",
+                }
+            },
+        },
+    },
+}
+
 # Define the tool metadata for get_table
 tool_get_table = {
     "type": "function",
@@ -143,7 +168,27 @@ if isinstance(resp, list) and len(resp) > 0:
     print(f"Tool output: {resp[0].get('output', 'No output')}")
     print()
 
-# 5. EXAMPLE 3: TOOL CALL #2 ###################################
+# 5. EXAMPLE 3: TOOL CALL — calculate_average ###################################
+
+messages_avg = [
+    {"role": "user", "content": "What is the average of 10, 20, and 30?"},
+]
+
+resp_avg = agent(
+    messages=messages_avg,
+    model=MODEL,
+    output="tools",
+    tools=[tool_calculate_average],
+)
+print("Tool Call (calculate_average) Result:")
+print(resp_avg)
+print()
+
+if isinstance(resp_avg, list) and len(resp_avg) > 0:
+    print(f"calculate_average tool output: {resp_avg[0].get('output', 'No output')}")
+    print()
+
+# 6. EXAMPLE 4: TOOL CALL #2 (get_table) ###################################
 
 # Try calling tool #2 (get_table)
 # First, create a simple DataFrame with the result from tool #1
@@ -161,7 +206,7 @@ messages = [
 ]
 
 resp2 = agent(messages=messages, model=MODEL, output="tools", tools=[tool_get_table])
-print("Tool Call #2 Result:")
+print("Tool Call (get_table) Result:")
 print(resp2)
 print()
 

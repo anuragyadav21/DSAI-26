@@ -20,7 +20,7 @@ from datetime import datetime  # for date parsing
 ## 0.2 Configuration #################################
 
 # Default model and Ollama connection
-DEFAULT_MODEL = "smollm2:1.7b"
+DEFAULT_MODEL = "gemma3:4b"
 PORT = 11434
 OLLAMA_HOST = f"http://localhost:{PORT}"
 CHAT_URL = f"{OLLAMA_HOST}/api/chat"

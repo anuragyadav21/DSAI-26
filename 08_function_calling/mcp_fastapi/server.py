@@ -42,9 +42,22 @@ TOOLS = [
             },
             "required": ["dataset_name"],
         },
+    },
+    {
+        "name": "square_number",
+        "description": "Returns the square of a number.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "number": {
+                    "type": "number",
+                    "description": "Number to square"
+                }
+            },
+            "required": ["number"],
+        },
     }
 ]
-
 # ── Tool logic (same datasets as R: mtcars, iris via Rdatasets CSV) ──
 
 _DATASET_URLS = {
@@ -55,6 +68,7 @@ DATASETS = {name: pd.read_csv(url) for name, url in _DATASET_URLS.items()}
 
 
 def run_tool(name: str, args: dict) -> str:
+
     if name == "summarize_dataset":
         nm = args.get("dataset_name")
         if nm not in DATASETS:
@@ -66,8 +80,14 @@ def run_tool(name: str, args: dict) -> str:
         summary.columns = ["mean", "sd", "min", "max"]
         return summary.reset_index().to_json(orient="records", indent=2)
 
-    raise ValueError(f"Unknown tool: {name}")
+    elif name == "square_number":
+        num = args.get("number")
+        if num is None:
+            raise ValueError("Missing argument 'number'")
+        result = num * num
+        return json.dumps({"number": num, "square": result}, indent=2)
 
+    raise ValueError(f"Unknown tool: {name}")
 
 # ── MCP JSON-RPC router ──────────────────────────────────────
 

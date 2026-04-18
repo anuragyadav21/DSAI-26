@@ -21,13 +21,43 @@ import json      # for working with JSON
 ## 0.2 Configuration #################################
 
 # Select model of interest
-# Note: Function calling requires a model that supports tools (e.g., smollm2:1.7b)
-MODEL = "smollm2:1.7b"
+# Native Ollama `tools` in the JSON body requires a model that supports tool calling.
+# Models like gemma3:4b often return 400; this script falls back to a JSON-only tool reply.
+MODEL = "gemma3:4b"
 
 # Set the port where Ollama is running
 PORT = 11434
 OLLAMA_HOST = f"http://localhost:{PORT}"
 CHAT_URL = f"{OLLAMA_HOST}/api/chat"
+
+
+def _ollama_error_text(resp):
+    try:
+        return resp.json().get("error", "") or resp.text or ""
+    except (ValueError, json.JSONDecodeError):
+        return resp.text or ""
+
+
+def _tools_unsupported(err):
+    e = (err or "").lower()
+    return "does not support tools" in e or ("tool" in e and "not support" in e)
+
+
+def _extract_json_object(text):
+    text = (text or "").strip()
+    if text.startswith("```"):
+        lines = text.split("\n")
+        if len(lines) >= 2 and lines[0].startswith("```"):
+            lines = lines[1:]
+        if lines and lines[-1].strip().startswith("```"):
+            lines = lines[:-1]
+        text = "\n".join(lines).strip()
+    start = text.find("{")
+    end = text.rfind("}")
+    if start == -1 or end == -1 or end <= start:
+        raise ValueError("No JSON object in model output")
+    return json.loads(text[start : end + 1])
+
 
 # 1. DEFINE A FUNCTION TO BE USED AS A TOOL ###################################
 
@@ -50,6 +80,11 @@ def add_two_numbers(x, y):
         Sum of x and y
     """
     return x + y
+
+
+def multiply_numbers(x, y):
+    return x * y
+
 
 # 2. DEFINE TOOL METADATA ###################################
 
@@ -77,25 +112,87 @@ tool_add_two_numbers = {
     }
 }
 
+# Define the tool metadata for multiply_numbers
+tool_multiply_numbers = {
+    "type": "function",
+    "function": {
+        "name": "multiply_numbers",
+        "description": "Multiply two numbers together",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "x": {"type": "number"},
+                "y": {"type": "number"}
+            },
+            "required": ["x", "y"]
+        }
+    }
+}
+
+# Tools passed to the model (native API and JSON fallback catalog)
+tools = [tool_add_two_numbers, tool_multiply_numbers]
+
 # 3. CREATE CHAT REQUEST WITH TOOLS ###################################
 
-# Create a simple chat history with a user question that will require the tool
+# User question should invoke multiply_numbers (3 * 5 = 15)
 messages = [
-    {"role": "user", "content": "What is 3 + 2?"}
+    {"role": "user", "content": "Multiply 3 and 5"}
 ]
 
 # Build the request body with tools
 body = {
     "model": MODEL,
     "messages": messages,
-    "tools": [tool_add_two_numbers],
+    "tools": tools,
     "stream": False
 }
 
 # Send the request
 response = requests.post(CHAT_URL, json=body)
-response.raise_for_status()
-result = response.json()
+if response.ok:
+    result = response.json()
+elif response.status_code == 400 and _tools_unsupported(_ollama_error_text(response)):
+    # No native tools: ask for one JSON object the client can run locally
+    catalog = json.dumps(tools, indent=2)
+    fb_system = (
+        "You must reply with ONLY one JSON object (no markdown fences).\n"
+        'Shape: {"name": "<add_two_numbers or multiply_numbers>", "arguments": {"x": <number>, "y": <number>}}\n'
+        "Pick the tool that matches the user's question. Use the definitions below.\n"
+        f"Tools:\n{catalog}"
+    )
+    fb_body = {
+        "model": MODEL,
+        "messages": [
+            {"role": "system", "content": fb_system},
+            *messages,
+        ],
+        "stream": False,
+    }
+    response = requests.post(CHAT_URL, json=fb_body)
+    response.raise_for_status()
+    result = response.json()
+    content = result.get("message", {}).get("content", "")
+    try:
+        parsed = _extract_json_object(content)
+        name = parsed["name"]
+        args = parsed["arguments"]
+        if isinstance(args, str):
+            args = json.loads(args)
+        result = {
+            "message": {
+                "tool_calls": [
+                    {"function": {"name": name, "arguments": args}}
+                ]
+            }
+        }
+    except (KeyError, ValueError, json.JSONDecodeError, TypeError) as e:
+        raise RuntimeError(
+            f"JSON tool fallback failed: {e}\nModel said:\n{content}"
+        ) from e
+else:
+    print(_ollama_error_text(response))
+    response.raise_for_status()
+    result = response.json()
 
 # 4. EXECUTE THE TOOL CALL ###################################
 

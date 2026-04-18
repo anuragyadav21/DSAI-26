@@ -7,7 +7,10 @@ import os
 import re
 from typing import Any
 
-from crewai_tools import SerperDevTool
+try:
+    from crewai_tools import SerperDevTool
+except ImportError:
+    SerperDevTool = None
 
 from .guardrails import read_skill_file
 
@@ -185,6 +188,16 @@ def run_web_search(query: str) -> str:
             "### Retrieved URLs for References\n\n"
             "_Search is **disabled**. In `## References` write exactly one numbered item: "
             "**No URLs retrieved from live search in this session (search disabled).** "
+            "Do not add any http(s) links._\n"
+        )
+    if SerperDevTool is None:
+        return (
+            "Web search is disabled: `crewai_tools` is not installed on the server. "
+            "Install dependencies with `pip install -r requirements.txt`.\n\n"
+            "### Retrieved URLs for References\n\n"
+            "_Search is **disabled** because `crewai_tools` is unavailable. "
+            "In `## References` write exactly one numbered item: "
+            "**No URLs retrieved from live search in this session (missing dependency).** "
             "Do not add any http(s) links._\n"
         )
     q = (query or "").strip()

@@ -20,7 +20,7 @@ from pathlib import Path
 
 # Set working directory to this script's folder.
 # This makes relative imports and file paths consistent.
-os.chdir("C:/Users/tmf77/courses/SYSEN5381/dsai/06_agents")
+
 
 ## 0.2 Load Functions #################################
 
@@ -30,7 +30,8 @@ from functions import agent_run, get_shortages, df_as_text
 # 1. CONFIGURATION ###################################
 
 # Select model of interest
-MODEL = "smollm2:135m"
+# Uses Gemma 3 4B model served by Ollama
+MODEL = "gemma3:4b"
 
 # We will use the FDA Drug Shortages API to get data on drug shortages.
 # https://open.fda.gov/apis/drug/drugshortages/
@@ -88,13 +89,18 @@ result2
 
 # Task 3 - Press Release Agent -------------------------
 # This agent takes the analysis and writes a press release
-role3 = "I write a 1-page press release on the currently ongoing shortages, 
-using the analysis provided by the user."
+role3 = """
+I write a 1-page press release on the currently ongoing shortages,
+using the analysis provided by the user.
+"""
 result3 = agent_run(role=role3, task=result2, model=MODEL, output="text")
 result3
 
 # 3. VIEW RESULTS ###################################
 
 # View press release
-print("📰 Press Release:")
+print("📊 Agent 1 Analysis:")
+print(result2)
+
+print("\n📰 Press Release:")
 print(result3)

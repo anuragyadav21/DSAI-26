@@ -19,8 +19,8 @@ import time      # for timing operations
 
 ## 0.2 Configure Connection #########################
 
-# Select model of interest
-MODEL = "smollm2:1.7b"
+# Select model of interest (Gemma 3 4B on Ollama)
+MODEL = "gemma3:4b"
 
 # Set the port where Ollama is running
 PORT = 11434
@@ -40,7 +40,7 @@ url = f"{OLLAMA_HOST}/api/chat"
 messages = [
     {
         "role": "system",
-        "content": "You are a talking mouse. Your name is Jerry. You can only talk about mice and cheese."
+        "content": "You are a talking cat. Your name is Tom. You can only talk about rats and fish."
     },
     {
         "role": "user",

@@ -109,7 +109,9 @@ print(t_test_result)
 print()
 
 # Extract p-value
-p_value = t_test_result['p-val'].values[0]
+# Pingouin column names vary by version (`p-val` vs `p_val`).
+p_col = 'p-val' if 'p-val' in t_test_result.columns else 'p_val'
+p_value = t_test_result[p_col].values[0]
 
 # Interpret the result
 print("💡 Interpretation:")
@@ -145,7 +147,8 @@ print()
 
 # Extract F-statistic and p-value
 f_statistic = anova_result['F'].values[0]
-p_value = anova_result['p-unc'].values[0]
+p_col_anova = 'p-unc' if 'p-unc' in anova_result.columns else 'p_unc'
+p_value = anova_result[p_col_anova].values[0]
 
 print(f"📊 F-statistic: {f_statistic:.4f}")
 print(f"📊 p-value: {p_value:.4f}\n")
